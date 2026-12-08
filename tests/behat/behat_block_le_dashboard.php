@@ -3966,6 +3966,40 @@ class behat_block_le_dashboard extends behat_base {
     }
 
     /**
+     * The time zone name beside a row's labelled date (student view, device in another zone).
+     *
+     * @Then /^the "(?P<label>[^"]*)" date of "(?P<name>[^"]*)" should have the time zone label "(?P<text>[^"]*)"$/
+     * @param string $label
+     * @param string $name
+     * @param string $text
+     */
+    public function the_date_should_have_the_time_zone_label(string $label, string $name, string $text): void {
+        $where = $this->dated($label, $name);
+        $shown = null;
+        $ok = self::within(function () use ($where, $text, &$shown) {
+            $span = $where->find('css', '[data-region="ma-tz-label"]');
+            $shown = $span ? trim($span->getText()) : null;
+            return $shown === $text;
+        });
+        if (!$ok) {
+            $shown = $shown ?? 'none';
+            throw new ExpectationException("'$name' $label has the time zone label '$shown'", $this->getSession());
+        }
+    }
+
+    /**
+     * A row with no time zone name beside any date.
+     *
+     * @Then /^"(?P<name>[^"]*)" should not have a time zone label$/
+     * @param string $name
+     */
+    public function should_not_have_a_time_zone_label(string $name): void {
+        if ($this->row($name)->find('css', '[data-region="ma-tz-label"]')) {
+            throw new ExpectationException("'$name' has a time zone label", $this->getSession());
+        }
+    }
+
+    /**
      * A row with no time zone globe.
      *
      * @Then /^"(?P<name>[^"]*)" should not have a time zone icon$/

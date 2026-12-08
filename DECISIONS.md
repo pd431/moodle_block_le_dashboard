@@ -332,3 +332,8 @@ Rules Pierre gave in review, by date. Code comments state the rule; the date is 
   assessment titles have no underline until hovered, as in light. Section headers have no line under
   them in either mode: their fill sets them off from the rows.
 - **2026-11-12** Dark mode's links follow the brand colour, as light mode's do, not the theme's link colour.
+- **2026-12-07** Every date is shown in the user's profile time zone, and every day count is made in it; a
+  profile left on "Server time zone" is the server's. In the student view only, where the device's clock
+  differs, a row date gains its zone ("BST (London)") and a globe note giving the device's time, and a date in a
+  sentence gives the device's time in its tooltip. Staff see profile time with neither. Replaces the 2026-10-09
+  rule that showed device time on the row (local-time.feature, consistent-dates.feature).
