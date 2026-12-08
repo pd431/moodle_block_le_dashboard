@@ -14,9 +14,10 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * Row dates in the viewer's own time zone (Pierre, 2026-10-09). Moodle draws them in the user's Moodle time
- * zone; where the browser's zone puts a date at a different clock time, the date shows local time and gains
- * a globe hint giving the time Moodle drew. Without JavaScript the dates stay as Moodle drew them.
+ * Dates stay in the user's profile time zone, the one Moodle draws them in (Pierre, 2026-12-07: "All users, rely on
+ * profile timezone"). In the student view only, where the device's clock shows another time, each row date gains
+ * its zone ("BST (London)") and a globe hint giving the device's time, and a date inside a sentence gives the
+ * device's time in its tooltip. Staff views are left as Moodle drew them. Without JavaScript nothing changes.
  *
  * @module     block_le_dashboard/localtime
  * @copyright  2026 Pierre Camaly de Brosses - University of Exeter, based on CoSector's my_assessment dashboard
@@ -25,12 +26,12 @@
 
 import Pending from 'core/pending';
 import Templates from 'core/templates';
-import {getStrings} from 'core/str';
+import {getString, getStrings} from 'core/str';
 
-/** Date keys that are deadlines; the rest are plain dates (feedback expected, feedback received). */
-const DEADLINES = ['due', 'extendeddeadline', 'submissiondeadline', 'markingdue'];
+/** The student view, the only one whose dates gain the zone and the device's time. */
+const STUDENT = '[data-region="ma-view-root"][data-view="student"]';
 
-/** The globe for each part of the world, by the zone's first part; anything else gets fa-globe. */
+/** The globe for each part of the world, by the device zone's first part; anything else gets fa-globe. */
 const GLOBES = {
     America: 'fa-earth-americas',
     Europe: 'fa-earth-europe',
@@ -72,31 +73,23 @@ const format = (date, zone, lang) => {
     return `${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}`;
 };
 
-/** A day, in milliseconds. */
-const DAY = 86400000;
-
 /**
- * A time's calendar date in a time zone, as a number that counts days (midnight UTC of that date).
+ * A zone's short name on a date, as British English writes it ("GMT", "BST", "GMT+8"), and its city ("London").
  *
  * @param {Date} date
  * @param {string} zone
- * @returns {number}
+ * @returns {{abbr: string, city: string}}
  */
-const day = (date, zone) => {
-    const parts = {};
-    new Intl.DateTimeFormat('en-GB', {timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric'})
-        .formatToParts(date).forEach(part => {
-            parts[part.type] = part.value;
-        });
-    return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+const zoneName = (date, zone) => {
+    const part = new Intl.DateTimeFormat('en-GB', {timeZone: zone, timeZoneName: 'short'})
+        .formatToParts(date).find(p => p.type === 'timeZoneName');
+    return {abbr: part ? part.value : zone, city: zone.split('/').pop().replace(/_/g, ' ')};
 };
 
 /**
- * Shows the dates under a root in the browser's time zone, where it differs from Moodle's: the row dates, dates
- * inside sentences, and the day counts of "Due in" notes, so they agree with the dates shown (Pierre, 2026-10-09:
- * "all times, calculations, in N days, all of it should look like the server was in china").
+ * Notes the device's time on the student view's dates, where its clock differs from the profile zone's.
  *
- * @param {HTMLElement} root The dashboard, holding data-timezone (the zone Moodle drew dates in).
+ * @param {HTMLElement} root The dashboard, holding data-timezone (the profile zone Moodle drew dates in).
  */
 export const localise = async(root) => {
     const local = browserZone();
@@ -104,136 +97,89 @@ export const localise = async(root) => {
     if (!local || !moodle || local === moodle) {
         return;
     }
+    const views = root.querySelectorAll(STUDENT);
+    if (!views.length) {
+        return;
+    }
     const pending = new Pending('block_le_dashboard/localtime');
     try {
-        await Promise.all([dates(root, local, moodle), intext(root, local, moodle), countdowns(root, local)]);
+        await Promise.all([...views].flatMap(view => [dates(view, local, moodle), intext(view, local, moodle)]));
     } finally {
         pending.resolve();
     }
 };
 
 /**
- * Dates inside sentences (a Mitigate reason, a staff hint, "Updated ..."): local time, with Moodle's in their title.
+ * The time elements under a root whose clock time differs on the device, with the device's time.
  *
  * @param {HTMLElement} root
- * @param {string} local The browser's zone.
- * @param {string} moodle Moodle's zone.
+ * @param {string} selector
+ * @param {string} local The device's zone.
+ * @param {string} moodle The profile zone.
+ * @returns {Array} {time, date, ours}
  */
-const intext = async(root, local, moodle) => {
+const differing = (root, selector, local, moodle) => {
     const lang = document.documentElement.lang || undefined;
     const found = [];
-    root.querySelectorAll('time[data-intext][datetime]:not([data-localised])').forEach(time => {
+    root.querySelectorAll(selector).forEach(time => {
         const date = new Date(time.getAttribute('datetime'));
+        if (isNaN(date.getTime())) {
+            return;
+        }
         try {
             const ours = format(date, local, lang);
-            if (!isNaN(date.getTime()) && ours !== format(date, moodle, lang)) {
-                found.push({time, ours});
+            if (ours !== format(date, moodle, lang)) {
+                found.push({time, date, ours});
             }
         } catch (e) {
             // A zone this browser doesn't know.
         }
     });
+    return found;
+};
+
+/**
+ * Dates inside sentences (a Mitigate reason, "Updated ..."): profile time, with the device's in their title.
+ *
+ * @param {HTMLElement} root
+ * @param {string} local The device's zone.
+ * @param {string} moodle The profile zone.
+ */
+const intext = async(root, local, moodle) => {
+    const found = differing(root, 'time[data-intext][datetime]:not([data-localised])', local, moodle);
     if (!found.length) {
         return;
     }
-    const titles = await getStrings(found.map(({time}) => ({
-        key: 'tz_date_moodle', component: 'block_le_dashboard', param: {zone: moodle, time: time.textContent.trim()},
+    const titles = await getStrings(found.map(({ours}) => ({
+        key: 'tz_device', component: 'block_le_dashboard', param: {zone: local, time: ours},
     })));
-    found.forEach(({time, ours}, i) => {
+    found.forEach(({time}, i) => {
         time.dataset.localised = '1';
         time.title = titles[i];
-        time.textContent = ours;
     });
 };
 
 /**
- * "Due in 2 days", "Due tomorrow": from a day out the count is calendar days to the deadline's date, so it's
- * recounted on the dates of the browser's zone. Under a day it's the time left, the same everywhere.
+ * The row dates: profile time, followed by the zone's name and a globe hint giving the device's time.
  *
  * @param {HTMLElement} root
- * @param {string} local The browser's zone.
+ * @param {string} local The device's zone.
+ * @param {string} moodle The profile zone.
  */
-const countdowns = async(root, local) => {
-    const found = [];
-    root.querySelectorAll('.ma-row-note[data-until][data-now]:not([data-localised])').forEach(note => {
-        const until = new Date(note.dataset.until);
-        const now = new Date(note.dataset.now);
-        if (isNaN(until.getTime()) || isNaN(now.getTime()) || until - now < DAY) {
-            return;
-        }
-        try {
-            found.push({note, days: Math.max(1, Math.round((day(until, local) - day(now, local)) / DAY))});
-        } catch (e) {
-            // A zone this browser doesn't know.
-        }
-    });
+const dates = async(root, local, moodle) => {
+    const found = differing(root, '[data-date] > time[datetime]:not([data-localised])', local, moodle);
     if (!found.length) {
         return;
     }
-    const texts = await getStrings(found.map(({note, days}) => days === 1
-        ? {key: `${note.dataset.note}_tomorrow`, component: 'block_le_dashboard'}
-        : {key: 'duration_days', component: 'block_le_dashboard', param: days}));
-    const sentences = await getStrings(found.map(({note, days}, i) => days === 1
-        ? {key: `${note.dataset.note}_tomorrow`, component: 'block_le_dashboard'}
-        : {key: note.dataset.note, component: 'block_le_dashboard', param: texts[i]}));
-    found.forEach(({note}, i) => {
-        note.dataset.localised = '1';
-        note.textContent = sentences[i];
-    });
-};
-
-/**
- * The row dates: local time, each with a globe hint giving Moodle's.
- *
- * @param {HTMLElement} root
- * @param {string} local The browser's zone.
- * @param {string} moodle Moodle's zone.
- */
-const dates = async(root, local, moodle) => {
-    const lang = document.documentElement.lang || undefined;
-    const found = [];
-    root.querySelectorAll('[data-date] > time[datetime]:not([data-localised])').forEach(time => {
-        const date = new Date(time.getAttribute('datetime'));
-        if (isNaN(date.getTime())) {
-            return;
-        }
-        let ours, theirs;
-        try {
-            ours = format(date, local, lang);
-            theirs = format(date, moodle, lang);
-        } catch (e) {
-            // A zone this browser doesn't know.
-            return;
-        }
-        if (ours !== theirs) {
-            found.push({time, ours});
-        }
-    });
-    if (found.length) {
-        await show(root, found, local, moodle);
-    }
-};
-
-/**
- * Puts local times in place, each with its globe hint.
- *
- * @param {HTMLElement} root
- * @param {Array} dates The time elements and their local text.
- * @param {string} local The browser's zone.
- * @param {string} moodle Moodle's zone.
- */
-const show = async(root, dates, local, moodle) => {
-    const strings = await getStrings([
-        {key: 'tz_deadline', component: 'block_le_dashboard', param: local},
-        {key: 'tz_date', component: 'block_le_dashboard', param: local},
-    ]);
-    const original = await getStrings(dates.map(({time}) => ({
-        key: DEADLINES.includes(time.parentNode.dataset.date) ? 'tz_deadline_moodle' : 'tz_date_moodle',
-        component: 'block_le_dashboard',
-        param: {zone: moodle, time: time.textContent.trim()},
+    const title = await getString('tz_hint', 'block_le_dashboard', local);
+    const labels = await getStrings(found.map(({date}) => ({
+        key: 'tz_label', component: 'block_le_dashboard', param: zoneName(date, moodle),
+    })));
+    const notes = await getStrings(found.map(({ours}) => ({
+        key: 'tz_device', component: 'block_le_dashboard', param: {zone: local, time: ours},
     })));
     const icon = GLOBES[local.split('/')[0]] || 'fa-globe';
-    await Promise.all(dates.map(async({time, ours}, i) => {
+    await Promise.all(found.map(async({time}, i) => {
         const key = time.parentNode.dataset.date;
         const row = time.closest('[data-region="ma-row"]');
         const {html} = await Templates.renderForPromise('block_le_dashboard/hint', {
@@ -242,11 +188,15 @@ const show = async(root, dates, local, moodle) => {
             icon,
             tone: 'grey',
             glyph: true,
-            title: strings[DEADLINES.includes(key) ? 0 : 1],
-            text: original[i],
+            title,
+            text: notes[i],
         });
+        const label = document.createElement('span');
+        label.className = 'ma-tz-label';
+        label.dataset.region = 'ma-tz-label';
+        label.textContent = labels[i];
         time.dataset.localised = '1';
-        time.textContent = ours;
-        time.insertAdjacentHTML('afterend', html);
+        time.after(' ', label);
+        label.insertAdjacentHTML('afterend', html);
     }));
 };

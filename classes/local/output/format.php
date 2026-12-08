@@ -80,8 +80,8 @@ class format {
 
     /**
      * A countdown note ("Due in 16 h", "Due tomorrow", "Due in 3 days"). Under a day it's the time left, the same
-     * in every zone; from a day it's calendar days to the date the row shows, so it agrees with that date. The page
-     * recounts the days in the viewer's own time zone when it shows the dates in it (localtime.js).
+     * in every zone; from a day it's calendar days to the date the row shows, in the profile time zone, so it agrees
+     * with that date.
      *
      * @param string $kind duein or stillsubmit: the strings it's made of are {kind}, {kind}_tomorrow.
      * @param int $time The deadline.
